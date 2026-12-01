@@ -64,10 +64,13 @@ RUN \
     *) echo "Unsupported platform: ${TARGETARCH}/${TARGETVARIANT}" >&2; exit 1 ;; \
   esac && \
   cd /tmp && \
-  curl -fsSLO "https://github.com/just-containers/s6-overlay/releases/download/v${S6_VERSION}/s6-overlay-noarch.tar.xz" && \
-  curl -fsSLO "https://github.com/just-containers/s6-overlay/releases/download/v${S6_VERSION}/s6-overlay-noarch.tar.xz.sha256" && \
-  curl -fsSLO "https://github.com/just-containers/s6-overlay/releases/download/v${S6_VERSION}/s6-overlay-${S6_ARCH}.tar.xz" && \
-  curl -fsSLO "https://github.com/just-containers/s6-overlay/releases/download/v${S6_VERSION}/s6-overlay-${S6_ARCH}.tar.xz.sha256" && \
+  # GitHub's release-asset CDN sometimes answers with transient non-standard
+  # statuses (for example 618) that plain --retry ignores; sha256sum -c below
+  # still rejects any corrupt download.
+  curl -fsSLO --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/just-containers/s6-overlay/releases/download/v${S6_VERSION}/s6-overlay-noarch.tar.xz" && \
+  curl -fsSLO --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/just-containers/s6-overlay/releases/download/v${S6_VERSION}/s6-overlay-noarch.tar.xz.sha256" && \
+  curl -fsSLO --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/just-containers/s6-overlay/releases/download/v${S6_VERSION}/s6-overlay-${S6_ARCH}.tar.xz" && \
+  curl -fsSLO --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/just-containers/s6-overlay/releases/download/v${S6_VERSION}/s6-overlay-${S6_ARCH}.tar.xz.sha256" && \
   sha256sum -c s6-overlay-noarch.tar.xz.sha256 && \
   sha256sum -c "s6-overlay-${S6_ARCH}.tar.xz.sha256" && \
   tar -C / -Jxpf s6-overlay-noarch.tar.xz && \
