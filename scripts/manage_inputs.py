@@ -6,22 +6,23 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
-import subprocess
-import sys
-from typing import Callable, Mapping
+
+# All subprocess calls run fixed argv lists (docker/buildx) without a shell.
+import subprocess  # nosec B404
+from collections.abc import Callable, Mapping
+from pathlib import Path
 
 try:
     from scripts import build_report, package_locks
 except ImportError:  # Direct execution places scripts/ on sys.path.
-    import build_report  # type: ignore[no-redef]
-    import package_locks  # type: ignore[no-redef]
+    import build_report  # type: ignore[import-not-found,no-redef]
+    import package_locks  # type: ignore[import-not-found,no-redef]
 
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "saltydk/alpine-s6overlay:latest"
-REPOSITORY = "saltydk/docker-alpine-s6overlay"
+REPOSITORY = "saltyorg/docker-alpine-s6overlay"
 PLATFORMS = tuple(package_locks.ARCHITECTURES)
 PROFILES = ("builder", "runtime")
 PARENT_PATTERN = re.compile(r"alpine:[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}\Z")
@@ -29,9 +30,12 @@ PARENT_ARG_PATTERN = re.compile(
     r"^ARG\s+ALPINE_IMAGE=(alpine:[0-9]+\.[0-9]+@sha256:[0-9a-f]{64})\s*$", re.MULTILINE
 )
 FROM_PATTERN = re.compile(
-    r"^FROM\s+(alpine:[0-9]+\.[0-9]+@sha256:[0-9a-f]{64})\s+AS\s+(builder|runtime)\s*$", re.MULTILINE
+    r"^FROM\s+(alpine:[0-9]+\.[0-9]+@sha256:[0-9a-f]{64})\s+AS\s+(builder|runtime)\s*$",
+    re.MULTILINE,
 )
-FROM_ARG_PATTERN = re.compile(r"^FROM\s+\$\{ALPINE_IMAGE\}\s+AS\s+(builder|runtime)\s*$", re.MULTILINE)
+FROM_ARG_PATTERN = re.compile(
+    r"^FROM\s+\$\{ALPINE_IMAGE\}\s+AS\s+(builder|runtime)\s*$", re.MULTILINE
+)
 CONFIRMED_ABSENCE = re.compile(
     r"(?:manifest unknown|manifest[^\n]*not found|no such manifest|name unknown|404 not found|"
     r"^ERROR:\s+docker\.io/\S+:\s+not found$)",
@@ -47,29 +51,42 @@ class InputError(RuntimeError):
 
 
 def run(command: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, check=False, capture_output=True, text=True)
+    # Fixed argv commands only; shell=False prevents shell interpolation.
+    return subprocess.run(command, check=False, capture_output=True, text=True)  # nosec B603
 
 
 def read_parent(dockerfile: str) -> str:
     parent_arguments = PARENT_ARG_PATTERN.findall(dockerfile)
     argument_stages = FROM_ARG_PATTERN.findall(dockerfile)
-    if len(parent_arguments) == 1 and len(argument_stages) == 2 and set(argument_stages) == set(PROFILES):
+    if (
+        len(parent_arguments) == 1
+        and len(argument_stages) == 2
+        and set(argument_stages) == set(PROFILES)
+    ):
         return parent_arguments[0]
     matches = FROM_PATTERN.findall(dockerfile)
     stages = {stage: parent for parent, stage in matches}
     if len(matches) != 2 or set(stages) != set(PROFILES):
-        raise InputError("Dockerfile must have one pinned Alpine builder and runtime stage")
+        raise InputError(
+            "Dockerfile must have one pinned Alpine builder and runtime stage"
+        )
     if len(set(stages.values())) != 1:
-        raise InputError("Dockerfile builder and runtime stages must share one Alpine parent")
+        raise InputError(
+            "Dockerfile builder and runtime stages must share one Alpine parent"
+        )
     return stages["runtime"]
 
 
 def render_parent(dockerfile: str, parent: str) -> str:
     if not PARENT_PATTERN.fullmatch(parent):
-        raise InputError("Alpine parent must use an explicit release line and SHA-256 digest")
+        raise InputError(
+            "Alpine parent must use an explicit release line and SHA-256 digest"
+        )
     current = read_parent(dockerfile)
     if current.partition("@")[0] != parent.partition("@")[0]:
-        raise InputError("automatic updates must stay on the selected Alpine release line")
+        raise InputError(
+            "automatic updates must stay on the selected Alpine release line"
+        )
     expected_count = 1 if PARENT_ARG_PATTERN.search(dockerfile) else 2
     rendered, count = re.subn(re.escape(current), parent, dockerfile)
     if count != expected_count:
@@ -79,11 +96,18 @@ def render_parent(dockerfile: str, parent: str) -> str:
 
 def resolve_alpine_parent(current_parent: str, runner: Runner = run) -> str:
     if not PARENT_PATTERN.fullmatch(current_parent):
-        raise InputError("current Alpine parent must use an explicit release line and SHA-256 digest")
+        raise InputError(
+            "current Alpine parent must use an explicit release line and SHA-256 digest"
+        )
     alpine_tag = current_parent.partition("@")[0]
     command = [
-        "docker", "buildx", "imagetools", "inspect", alpine_tag,
-        "--format", "{{json .Manifest}}",
+        "docker",
+        "buildx",
+        "imagetools",
+        "inspect",
+        alpine_tag,
+        "--format",
+        "{{json .Manifest}}",
     ]
     completed = runner(command)
     if completed.returncode:
@@ -93,7 +117,9 @@ def resolve_alpine_parent(current_parent: str, runner: Runner = run) -> str:
         metadata = json.loads(completed.stdout)
         digest = metadata["digest"]
     except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise InputError(f"{alpine_tag} inspection returned invalid metadata") from error
+        raise InputError(
+            f"{alpine_tag} inspection returned invalid metadata"
+        ) from error
     parent = f"{alpine_tag}@{digest}"
     if not PARENT_PATTERN.fullmatch(parent):
         raise InputError(f"{alpine_tag} inspection returned an invalid manifest digest")
@@ -102,8 +128,12 @@ def resolve_alpine_parent(current_parent: str, runner: Runner = run) -> str:
 
 def _build_input_paths(root: Path) -> list[Path]:
     paths = [root / "Dockerfile", root / "scripts/apk-lock.sh"]
-    paths.extend(path for base in (root / "packages", root / "root")
-                 for path in base.rglob("*") if path.is_file() or path.is_symlink())
+    paths.extend(
+        path
+        for base in (root / "packages", root / "root")
+        for path in base.rglob("*")
+        if path.is_file() or path.is_symlink()
+    )
     return sorted(set(paths), key=lambda path: path.relative_to(root).as_posix())
 
 
@@ -124,11 +154,17 @@ def _locks_digest(locks: Mapping[Path, package_locks.PackageLock]) -> str:
     return digest.hexdigest()
 
 
-def published_matches(image: str, locks_sha256: str, inputs_sha256: str,
-                      runner: Runner = run) -> bool:
+def published_matches(
+    image: str, locks_sha256: str, inputs_sha256: str, runner: Runner = run
+) -> bool:
     command = [
-        "docker", "buildx", "imagetools", "inspect", image,
-        "--format", "{{json .}}",
+        "docker",
+        "buildx",
+        "imagetools",
+        "inspect",
+        image,
+        "--format",
+        "{{json .}}",
     ]
     completed = runner(command)
     if completed.returncode:
@@ -146,7 +182,9 @@ def published_matches(image: str, locks_sha256: str, inputs_sha256: str,
             if labels.get("io.saltydk.image-inputs.sha256") != inputs_sha256:
                 return False
     except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise InputError(f"published image {image} returned invalid platform metadata") from error
+        raise InputError(
+            f"published image {image} returned invalid platform metadata"
+        ) from error
     return True
 
 
@@ -156,9 +194,15 @@ def _existing_lock(path: Path) -> package_locks.PackageLock | None:
     return package_locks.parse_lock(path.read_text(encoding="utf-8"))
 
 
-def _base_report(status: str, images: list[dict[str, object]], changed_files: list[str],
-                 *, should_build: bool, inputs_sha256: str | None,
-                 locks_sha256: str | None) -> dict[str, object]:
+def _base_report(
+    status: str,
+    images: list[dict[str, object]],
+    changed_files: list[str],
+    *,
+    should_build: bool,
+    inputs_sha256: str | None,
+    locks_sha256: str | None,
+) -> dict[str, object]:
     report: dict[str, object] = {
         "schema": 1,
         "kind": "update",
@@ -177,9 +221,14 @@ def _base_report(status: str, images: list[dict[str, object]], changed_files: li
     return report
 
 
-def update_repository(root: Path = ROOT, *, write: bool = False, runner: Runner = run,
-                      resolver: Resolver = package_locks.resolve_lock,
-                      publication_checker: PublicationChecker = published_matches) -> dict[str, object]:
+def update_repository(
+    root: Path = ROOT,
+    *,
+    write: bool = False,
+    runner: Runner = run,
+    resolver: Resolver = package_locks.resolve_lock,
+    publication_checker: PublicationChecker = published_matches,
+) -> dict[str, object]:
     dockerfile_path = root / "Dockerfile"
     dockerfile = dockerfile_path.read_text(encoding="utf-8")
     old_parent = read_parent(dockerfile)
@@ -192,27 +241,36 @@ def update_repository(root: Path = ROOT, *, write: bool = False, runner: Runner 
             path = package_locks.lock_path(root, profile, architecture)
             old_lock = _existing_lock(path)
             new_lock = resolver(
-                root, profile, platform, new_parent,
+                root,
+                profile,
+                platform,
+                new_parent,
                 helper=root / "scripts/apk-lock.sh",
             )
             resolved[path] = new_lock
-            images.append({
-                "name": "alpine-s6overlay",
-                "platform": platform,
-                "stage": profile,
-                "changes": package_locks.package_changes(
-                    old_lock.packages if old_lock else {}, new_lock.packages
-                ),
-                "inputs": ([{"name": "base image", "old": old_parent, "new": new_parent}]
-                           if old_parent != new_parent else []),
-                "lock_digest": new_lock.digest,
-            })
+            images.append(
+                {
+                    "name": "alpine-s6overlay",
+                    "platform": platform,
+                    "stage": profile,
+                    "changes": package_locks.package_changes(
+                        old_lock.packages if old_lock else {}, new_lock.packages
+                    ),
+                    "inputs": (
+                        [{"name": "base image", "old": old_parent, "new": new_parent}]
+                        if old_parent != new_parent
+                        else []
+                    ),
+                    "lock_digest": new_lock.digest,
+                }
+            )
 
     rendered_dockerfile = render_parent(dockerfile, new_parent)
     candidates: dict[Path, str] = {dockerfile_path: rendered_dockerfile}
     candidates.update({path: lock.render() for path, lock in resolved.items()})
     changed = {
-        path: content for path, content in candidates.items()
+        path: content
+        for path, content in candidates.items()
         if not path.exists() or path.read_text(encoding="utf-8") != content
     }
     changed_files = sorted(path.relative_to(root).as_posix() for path in changed)
@@ -231,7 +289,9 @@ def update_repository(root: Path = ROOT, *, write: bool = False, runner: Runner 
         package_locks.write_files(changed)
 
     return _base_report(
-        status, images, changed_files,
+        status,
+        images,
+        changed_files,
         should_build=should_build,
         inputs_sha256=inputs_sha256,
         locks_sha256=locks_sha256,
@@ -245,16 +305,21 @@ def verify_repository(root: Path = ROOT) -> dict[str, object]:
     for profile in PROFILES:
         for platform, architecture in package_locks.ARCHITECTURES.items():
             lock = package_locks.validate_lock(root, profile, architecture, parent)
-            images.append({
-                "name": "alpine-s6overlay",
-                "platform": platform,
-                "stage": profile,
-                "changes": [],
-                "inputs": [],
-                "lock_digest": lock.digest,
-            })
+            images.append(
+                {
+                    "name": "alpine-s6overlay",
+                    "platform": platform,
+                    "stage": profile,
+                    "changes": [],
+                    "inputs": [],
+                    "lock_digest": lock.digest,
+                }
+            )
     return _base_report(
-        "no-changes", images, [], should_build=False,
+        "no-changes",
+        images,
+        [],
+        should_build=False,
         inputs_sha256=image_inputs_digest(root),
         locks_sha256=package_locks.locks_digest(root),
     )
@@ -284,11 +349,19 @@ def _parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = _parser().parse_args()
     try:
-        report = update_repository(write=args.write) if args.command == "update" else verify_repository()
+        report = (
+            update_repository(write=args.write)
+            if args.command == "update"
+            else verify_repository()
+        )
     except (InputError, package_locks.LockError, OSError, RuntimeError) as error:
         report = _base_report(
-            "failed", [], [], should_build=False,
-            inputs_sha256=None, locks_sha256=None,
+            "failed",
+            [],
+            [],
+            should_build=False,
+            inputs_sha256=None,
+            locks_sha256=None,
         )
         report["error"] = str(error)
         build_report.write_report(report, args.report, args.summary)
