@@ -119,7 +119,7 @@ jobs:
           --output builder-baseline.json
 
       - name: Build builder candidate
-        uses: docker/build-push-action@v7.3.0
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           target: builder
@@ -151,7 +151,7 @@ jobs:
 
       - name: Build candidate
         if: ${{ !cancelled() }}
-        uses: docker/build-push-action@v7.3.0
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           load: true
@@ -296,7 +296,7 @@ jobs:
       - name: Publish image
         id: docker-build
         if: steps.existing.outputs.exists == 'false'
-        uses: docker/build-push-action@v7.3.0
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64,linux/arm/v7
