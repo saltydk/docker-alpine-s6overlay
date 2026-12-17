@@ -30,7 +30,6 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 env:
   IMAGE: saltydk/alpine-s6overlay
@@ -38,13 +37,15 @@ env:
 jobs:
   static:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       input-sha: ${{ steps.inputs.outputs.input-sha }}
       locks-sha: ${{ steps.inputs.outputs.locks-sha256 }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source-sha }}
+          persist-credentials: false
 
       - name: Run package-lock tests
         run: python3 -m unittest discover -s tests -v
@@ -60,7 +61,7 @@ jobs:
         run: shellcheck scripts/apk-lock.sh scripts/test-image.sh
 
       - name: Check workflows
-        uses: docker://rhysd/actionlint:1.7.12
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
         with:
           args: '-ignore "unexpected key .queue. for .concurrency. section"'
 
@@ -69,6 +70,7 @@ jobs:
     needs: static
     if: inputs.should-build
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -86,15 +88,17 @@ jobs:
             architecture: armv7l
             apk_architecture: armv7
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source-sha }}
+          persist-credentials: false
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4.3.0
+        if: matrix.platform != 'linux/amd64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Capture published baseline
         run: >-
@@ -119,7 +123,7 @@ jobs:
           --output builder-baseline.json
 
       - name: Build builder candidate
-        uses: docker/build-push-action@v7.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: builder
@@ -151,7 +155,7 @@ jobs:
 
       - name: Build candidate
         if: ${{ !cancelled() }}
-        uses: docker/build-push-action@v7.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
@@ -191,16 +195,17 @@ jobs:
 
       - name: Upload candidate report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: alpine-s6overlay-candidate-${{ matrix.slug }}
           path: '*-${{ matrix.slug }}-report.json'
           if-no-files-found: error
+          retention-days: 30
 
       - name: Scan candidate with shared container tooling
         id: security
         if: ${{ !cancelled() }}
-        uses: saltyorg/github-actions/container-scan@v1.4.4
+        uses: saltyorg/github-actions/container-scan@v1.6.0
         with:
           image: local/alpine-s6overlay:${{ matrix.slug }}-${{ inputs.source-sha }}
           name: alpine-s6overlay
@@ -214,11 +219,12 @@ jobs:
       - name: Retain candidate security reports
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docker-alpine-s6overlay-security-candidate-alpine-s6overlay-${{ matrix.slug }}
           path: security/${{ matrix.slug }}
           if-no-files-found: warn
+          retention-days: 30
 
   scan-published:
     needs: [static, publish]
@@ -247,24 +253,26 @@ jobs:
       needs.static.result == 'success' &&
       needs.test-candidate.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     outputs:
       published-digest: ${{ steps.effective.outputs.digest }}
       latest-promoted: ${{ steps.promote.outcome == 'success' && steps.verify-latest.outcome == 'success' && steps.record-latest.outcome == 'success' }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ inputs.source-sha }}
+          persist-credentials: false
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4.3.0
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@v6.2.0
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
           tags: type=raw,value=sha-${{ inputs.source-sha }}
@@ -273,7 +281,7 @@ jobs:
             io.saltydk.image-inputs.sha256=${{ needs.static.outputs.input-sha }}
 
       - name: Login to Docker Hub
-        uses: docker/login-action@v4.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -296,7 +304,7 @@ jobs:
       - name: Publish image
         id: docker-build
         if: steps.existing.outputs.exists == 'false'
-        uses: docker/build-push-action@v7.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64,linux/arm/v7
@@ -414,7 +422,7 @@ jobs:
 
       - name: Upload publication records
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: alpine-s6overlay-publication
           path: |
@@ -422,6 +430,7 @@ jobs:
             published-*.txt
             promoted-*.txt
           if-no-files-found: error
+          retention-days: 30
 
   report:
     if: always()
@@ -431,16 +440,18 @@ jobs:
       - scan-published
       - publish
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ inputs.source-sha }}
+          persist-credentials: false
 
       - name: Download candidate reports
         if: inputs.should-build
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: alpine-s6overlay-candidate-*
           path: candidate-reports
@@ -449,7 +460,7 @@ jobs:
       - name: Download update report
         if: inputs.has-update-report
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: alpine-s6overlay-update-report
           path: update-reports
@@ -457,7 +468,7 @@ jobs:
       - name: Download publication records
         if: ${{ always() && needs.publish.result != 'skipped' }}
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: alpine-s6overlay-publication
           path: publication-records
@@ -490,11 +501,12 @@ jobs:
 
       - name: Upload grouped build report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: alpine-s6overlay-build-report-${{ inputs.source-sha }}
           path: build-report.json
           if-no-files-found: error
+          retention-days: 30
 
       - name: Verify required jobs
         env:
