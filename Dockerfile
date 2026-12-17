@@ -1,7 +1,7 @@
 ARG ALPINE_IMAGE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 # renovate: datasource=custom.rarlab depName=unrar versioning=loose
-ARG UNRAR_VER=7.2.7
+ARG UNRAR_VER=7.3.3
 # https://github.com/just-containers/s6-overlay/releases
 # renovate: datasource=github-releases depName=just-containers/s6-overlay extractVersion=^v(?<version>.*)$ versioning=loose
 ARG S6_VERSION=3.2.3.2
